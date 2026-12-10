@@ -1,8 +1,10 @@
 # JIRA-0003 — Refactor CI pipeline to ISE-aligned templates
 
+> **Historical record.** Delivered on Azure Pipelines. CI/CD moved to GitHub Actions in KAN-151; names and tooling below reflect the original delivery, with the project renamed to Aurelumis Tracelight.
+
 ## Story
 
-As a platform engineer, I want the StackLoom CI pipeline organized into reusable Azure DevOps YAML templates so that pipeline behavior is maintainable, reviewable, consistent, and ready to support future deployment stages.
+As a platform engineer, I want the Tracelight CI pipeline organized into reusable Azure DevOps YAML templates so that pipeline behavior is maintainable, reviewable, consistent, and ready to support future deployment stages.
 
 ## Background
 

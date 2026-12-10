@@ -1,8 +1,10 @@
 # JIRA-0002 — Define the Azure deployment architecture
 
+> **Historical record.** Delivered on Azure Pipelines. CI/CD moved to GitHub Actions in KAN-151; names and tooling below reflect the original delivery, with the project renamed to Aurelumis Tracelight.
+
 ## Story
 
-As a platform engineer, I want an Architecture Decision Record for the StackLoom Azure deployment so that infrastructure, identity, delivery, telemetry, cost, and operational decisions are understood before implementation begins.
+As a platform engineer, I want an Architecture Decision Record for the Tracelight Azure deployment so that infrastructure, identity, delivery, telemetry, cost, and operational decisions are understood before implementation begins.
 
 ## Background
 

@@ -1,6 +1,8 @@
 # Validation — 2026-11-12
 
-## Azure DevOps CI
+> CI now runs on GitHub Actions (KAN-151). The evidence below is from the legacy Azure DevOps pipeline and is kept as the Milestone 1 baseline.
+
+## Azure DevOps CI (legacy)
 
 - Build `20261113.1` (build ID `34`) completed successfully from `main` at commit `8cc4f99b`.
 - The pipeline completed in approximately 32 seconds.

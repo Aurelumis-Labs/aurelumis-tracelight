@@ -2,35 +2,51 @@
 
 ## Purpose
 
-JIRA-0004 adds an initial Azure deployment slice for the current single-service application. It creates a low-idle-cost dev environment, publishes an immutable image, deploys it to Azure Container Apps, verifies `/health`, and keeps the prior healthy revision available for rollback.
+JIRA-0004 (delivered on Azure Pipelines, migrated to GitHub Actions in KAN-151) adds an initial Azure deployment slice for the current single-service application. It creates a low-idle-cost dev environment, publishes an immutable image, deploys it to Azure Container Apps, verifies `/health`, and keeps the prior healthy revision available for rollback.
 
-The two-service investigation/sample split in ADR 0002 remains a separate implementation gate. This pipeline does not claim that the complete ADR topology is already implemented.
+The two-service investigation/sample split in ADR 0002 remains a separate implementation gate. This workflow does not claim that the complete ADR topology is already implemented.
 
-## Azure DevOps prerequisites
+## GitHub and Azure prerequisites
 
-Create a pipeline from `/azure-pipelines-deploy.yml` and a separate pipeline from `/azure-pipelines-destroy.yml`.
+Workflows: `.github/workflows/deploy.yml` (validate, deploy, smoke test, rollback) and `.github/workflows/destroy.yml` (guarded teardown). Both authenticate with OIDC workload identity federation, so no Azure secret is stored in GitHub.
 
-Use these protected pipeline variables in both pipelines as applicable:
+### 1. Entra application with federated credentials
 
-| Variable | Secret | Purpose |
-|---|---:|---|
-| `EXPECTED_SUBSCRIPTION_ID` | Yes | Prevent deployment or deletion through the wrong service-connection scope |
-| `BUDGET_CONTACT_EMAIL` | Yes | Budget alert recipient; required only by the deployment pipeline |
+Create a Microsoft Entra application (or user-assigned managed identity) for deployment and add these federated credentials. Issuer `https://token.actions.githubusercontent.com`, audience `api://AzureADTokenExchange`:
 
-Do not commit either value to YAML. The Azure Resource Manager service connection is `sc-stackloom-azure-dev` and uses automatic workload identity federation.
+| Purpose | Subject |
+|---|---|
+| Validate / what-if (no environment) | `repo:Aurelumis-Labs/aurelumis-tracelight:ref:refs/heads/main` |
+| Deploy jobs | `repo:Aurelumis-Labs/aurelumis-tracelight:environment:tracelight-dev` |
+| Teardown | `repo:Aurelumis-Labs/aurelumis-tracelight:environment:tracelight-dev-destroy` |
 
-Create Azure DevOps environments named:
+### 2. Repository secrets
 
-- `stackloom-dev`
-- `stackloom-dev-destroy`
+| Secret | Purpose |
+|---|---|
+| `AZURE_CLIENT_ID` | Client ID of the Entra application |
+| `AZURE_TENANT_ID` | Directory (tenant) ID |
+| `AZURE_SUBSCRIPTION_ID` | Target subscription; every run verifies the login selected it |
+| `BUDGET_CONTACT_EMAIL` | Budget alert recipient; used by validation and deployment |
 
-Protect `stackloom-dev-destroy` with a manual approval/check. For the first deployment, also protect `stackloom-dev` or run the newly created pipeline manually and review the `what-if` output before approving mutation. After the first validated deployment, the deploy pipeline is configured to run on relevant changes merged to `main`.
+These are identifiers, not credentials, but keep them as secrets and never commit them to YAML.
 
-The first run may display a resource authorization prompt. Permit only the named service connection and environments used by this pipeline.
+### 3. GitHub Environments
+
+Create environments named:
+
+- `tracelight-dev`
+- `tracelight-dev-destroy`
+
+Add required reviewers to `tracelight-dev-destroy`. For the first deployment, also protect `tracelight-dev`, or run the workflow manually (**Actions > Deploy dev > Run workflow**) and review the `what-if` output before approving mutation. After the first validated deployment, the workflow runs on relevant changes merged to `main`.
+
+### 4. Branch protection
+
+Require the `CI` workflow checks and a pull request review on `main`.
 
 ## Required Azure permissions
 
-The federated service connection must be able to:
+The federated identity must be able to:
 
 - create the resource group and subscription-scoped budget;
 - deploy Container Registry, Log Analytics, Application Insights, managed identity, Container Apps environment, and Container App resources;
@@ -43,13 +59,13 @@ Creating role assignments requires `Microsoft.Authorization/roleAssignments/writ
 ## Deployment flow
 
 1. Compile both Bicep entry points.
-2. Verify the service connection selected the protected expected subscription.
+2. Verify the federated login selected the expected subscription.
 3. Validate the subscription deployment and run `what-if`.
 4. Create/update the resource group, CA$20 monthly budget, ACR Basic, observability resources, managed identity, and Container Apps environment.
 5. Build the Docker image in ACR with the full Git commit SHA.
 6. Capture the currently healthy Container Apps revision.
 7. Deploy the new immutable revision.
-8. Retry `https://<app-fqdn>/health` and publish the response as pipeline evidence.
+8. Retry `https://<app-fqdn>/health` and upload the response as a workflow artifact.
 9. If the smoke test fails and a previous healthy revision exists, reactivate it and route 100% of traffic back to it.
 
 Budget notifications are alerts, not hard spending caps.
@@ -67,11 +83,11 @@ Scale-to-zero avoids active replica compute charges while idle, but ACR storage,
 
 ## Teardown
 
-Run the destroy pipeline manually and enter exactly:
+Run **Actions > Destroy dev** manually and enter exactly:
 
-`DELETE-STACKLOOM-DEV`
+`DELETE-TRACELIGHT-DEV`
 
-The pipeline verifies the expected subscription, deletes the subscription-scoped budget, deletes `rg-stackloom-dev-cac`, waits for Azure to finish, and confirms the resource group no longer exists.
+The workflow verifies the expected subscription, deletes the subscription-scoped budget, deletes `rg-tracelight-dev-cac`, waits for Azure to finish, and confirms the resource group no longer exists.
 
 Deleting the resource group stops future usage charges for resources in that group after deletion completes. It does not cancel or refund charges already incurred. Some Azure services retain soft-deleted metadata for a recovery period; verify Cost Management after teardown and check for resources created outside the intended resource group.
 
@@ -83,4 +99,4 @@ Deleting the resource group stops future usage charges for resources in that gro
 - Confirm the sample failure endpoints remain synthetic and do not affect the health probe.
 - Confirm the budget exists and has the intended notification recipient.
 - Confirm Log Analytics retention is 30 days.
-- Record the successful Azure DevOps run and deployed revision in project validation evidence.
+- Record the successful GitHub Actions run and deployed revision in project validation evidence.

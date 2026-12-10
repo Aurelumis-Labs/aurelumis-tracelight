@@ -1,16 +1,16 @@
-# StackLoom Incident Copilot
+# Aurelumis Tracelight
 
-[![Azure DevOps Build](https://dev.azure.com/facon1/stackloom-incident-copilot/_apis/build/status/stackloom-incident-copilot?branchName=main)](https://dev.azure.com/facon1/stackloom-incident-copilot/_build/latest?definitionId=34&branchName=main)
+[![CI](https://github.com/Aurelumis-Labs/aurelumis-tracelight/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Aurelumis-Labs/aurelumis-tracelight/actions/workflows/ci.yml)
 
 Milestone 1 — working local incident lab for an Azure AI engineering portfolio.
 
-**Implemented:** FastAPI API, browser UI, five synthetic scenarios, evidence-linked rule-based investigations, three runbooks, tests, Dockerfile and Azure DevOps CI YAML.
+**Implemented:** FastAPI API, browser UI, five synthetic scenarios, evidence-linked rule-based investigations, three runbooks, tests, Dockerfile, GitHub Actions CI and guarded Azure deploy/teardown workflows.
 
 **Not yet implemented:** AI model calls, MCP server, real deployment/log retrieval, Azure infrastructure, authentication and automated remediation. No Azure costs are incurred by running the local demo.
 
 ## Verified CI baseline
 
-Azure DevOps build `20261113.1` validated Milestone 1 from `main` at commit `8cc4f99b`: 13 of 13 tests passed, JUnit results were published, and the Docker image build completed successfully. See [`docs/validation.md`](docs/validation.md) for the evidence and current validation limits.
+Azure DevOps build `20261113.1` (the legacy CI, since replaced by GitHub Actions) validated Milestone 1 from `main` at commit `8cc4f99b`: 13 of 13 tests passed, JUnit results were published, and the Docker image build completed successfully. See [`docs/validation.md`](docs/validation.md) for the evidence and current validation limits.
 
 ## Quick start — Windows PowerShell
 Install Python 3.12, then open a terminal in this folder:
@@ -36,14 +36,18 @@ python3 -m venv .venv
 ## Optional Docker
 
 ```bash
-docker build -t stackloom-incident-copilot:local .
-docker run --rm -p 127.0.0.1:8000:8000 stackloom-incident-copilot:local
+docker build -t aurelumis-tracelight:local .
+docker run --rm -p 127.0.0.1:8000:8000 aurelumis-tracelight:local
 ```
 
 The container runs as a non-root user. This unauthenticated milestone is for local use.
 
-## Azure DevOps setup
-The pipeline is connected to this GitHub repository and runs from `/azure-pipelines.yml`. It installs dependencies, runs tests, publishes JUnit results and builds the container. It does not push images or deploy resources.
+## CI/CD with GitHub Actions
+- `.github/workflows/ci.yml` runs on pull requests and `main`: installs pinned dependencies, compiles, runs the tests with JUnit evidence, and builds the container. It does not push images or deploy resources.
+- `.github/workflows/deploy.yml` validates Bicep (`what-if`), deploys the dev environment to Azure Container Apps, smoke-tests `/health` and rolls back on failure.
+- `.github/workflows/destroy.yml` is a manual, confirmation-guarded teardown.
+
+Azure authentication uses OIDC workload identity federation; no secrets are stored. Setup is in [`docs/deployment.md`](docs/deployment.md).
 
 ## Demo script
 1. Investigate missing configuration; inspect E1 and E2 and the runbook.
@@ -53,10 +57,11 @@ The pipeline is connected to this GitHub repository and runs from `/azure-pipeli
 5. Select healthy; confirm there is no proposed recovery.
 
 ## Next milestone
-Deploy separate sample and investigation services using Bicep and Azure DevOps, then add real telemetry. Choose Azure region and model only after checking subscription availability and quota. Configure cost alerts and request limits before model integration.
+Deploy separate sample and investigation services using Bicep and GitHub Actions, then add real telemetry. Choose Azure region and model only after checking subscription availability and quota. Configure cost alerts and request limits before model integration.
 
 See `docs/architecture.md` and `docs/adr/0001-local-baseline.md`.
 
 ## References
 - https://fastapi.tiangolo.com/tutorial/testing/
-- https://learn.microsoft.com/en-us/azure/devops/pipelines/ecosystems/customize-python
+- https://docs.github.com/en/actions/use-cases-and-examples/building-and-testing/building-and-testing-python
+- https://learn.microsoft.com/en-us/azure/developer/github/connect-from-azure-openid-connect

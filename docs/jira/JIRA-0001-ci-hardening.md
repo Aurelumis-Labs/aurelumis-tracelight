@@ -1,5 +1,7 @@
 # JIRA-0001 — Publish verified CI evidence and stabilize the build agent
 
+> **Historical record.** Delivered on Azure Pipelines. CI/CD moved to GitHub Actions in KAN-151; names and tooling below reflect the original delivery, with the project renamed to Aurelumis Tracelight.
+
 ## Story
 
 As a portfolio reviewer or engineer, I want the repository to show verified CI results and use a predictable build image so that I can assess the project quickly and reproduce its validation with confidence.
@@ -19,8 +21,8 @@ Azure DevOps build `20261113.1` completed successfully from `main` at commit `8c
 
 ## Technical notes
 
-- Repository: `avinashpadaki1/stackloom-incident-copilot`
-- Pipeline: `stackloom-incident-copilot`
+- Repository: `Aurelumis-Labs/aurelumis-tracelight`
+- Pipeline: `aurelumis-tracelight`
 - Source branch: `main`
 - Evidence date: November 12, 2026 (America/Toronto)
 - Azure DevOps build ID: `34`
