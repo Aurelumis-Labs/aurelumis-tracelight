@@ -1,13 +1,13 @@
 targetScope = 'subscription'
 
-@description('Azure region for the StackLoom dev environment.')
+@description('Azure region for the Tracelight dev environment.')
 param location string = 'canadacentral'
 
 @description('Resource group that forms the workload teardown boundary.')
-param resourceGroupName string = 'rg-stackloom-dev-cac'
+param resourceGroupName string = 'rg-tracelight-dev-cac'
 
 @description('Short project prefix used in resource names and tags.')
-param projectPrefix string = 'stackloom'
+param projectPrefix string = 'tracelight'
 
 @allowed([
   'dev'
@@ -34,7 +34,7 @@ param budgetEndDate string = '2036-12-31'
 var commonTags = {
   project: projectPrefix
   environment: environmentName
-  owner: 'stackloom-labs'
+  owner: 'aurelumis-labs'
   costCenter: 'portfolio'
   managedBy: 'bicep'
 }
@@ -87,7 +87,7 @@ resource budget 'Microsoft.Consumption/budgets@2023-11-01' = {
 }
 
 module foundation 'modules/foundation.bicep' = {
-  name: 'stackloom-foundation'
+  name: 'tracelight-foundation'
   scope: resourceGroup
   params: {
     location: location

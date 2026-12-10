@@ -1,0 +1,321 @@
+name: Deploy dev
+
+# Deploys the Tracelight dev environment to Azure Container Apps.
+# Azure authentication uses OIDC workload identity federation (no stored secrets).
+# See docs/deployment.md for the one-time Azure and GitHub setup.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - app/**
+      - runbooks/**
+      - Dockerfile
+      - requirements.txt
+      - infra/**
+      - .github/workflows/deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  LOCATION: canadacentral
+  RESOURCE_GROUP_NAME: rg-tracelight-dev-cac
+  PROJECT_PREFIX: tracelight
+  ENVIRONMENT_NAME: dev
+  IMAGE_REPOSITORY: aurelumis-tracelight
+  IMAGE_TAG: ${{ github.sha }}
+  MONTHLY_BUDGET_AMOUNT: "20"
+  LOG_RETENTION_DAYS: "30"
+
+jobs:
+  validate-infrastructure:
+    name: Compile, validate and preview Bicep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Compile Bicep and verify deployment identity
+        env:
+          EXPECTED_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+          BUDGET_CONTACT_EMAIL: ${{ secrets.BUDGET_CONTACT_EMAIL }}
+        run: |
+          set -euo pipefail
+          test -n "$EXPECTED_SUBSCRIPTION_ID"
+          test -n "$BUDGET_CONTACT_EMAIL"
+          actual_subscription="$(az account show --query id -o tsv)"
+          if [ "$actual_subscription" != "$EXPECTED_SUBSCRIPTION_ID" ]; then
+            echo "The federated login selected an unexpected Azure subscription." >&2
+            exit 1
+          fi
+          az bicep build --file infra/main.bicep --stdout >/dev/null
+          az bicep build --file infra/app.bicep --stdout >/dev/null
+
+      - name: Validate subscription deployment
+        env:
+          BUDGET_CONTACT_EMAIL: ${{ secrets.BUDGET_CONTACT_EMAIL }}
+        run: |
+          set -euo pipefail
+          budget_start="$(date -u +%Y-%m-01)"
+          az deployment sub validate \
+            --name "tracelight-validation-${GITHUB_RUN_ID}" \
+            --location "$LOCATION" \
+            --template-file infra/main.bicep \
+            --parameters \
+              location="$LOCATION" \
+              resourceGroupName="$RESOURCE_GROUP_NAME" \
+              projectPrefix="$PROJECT_PREFIX" \
+              environmentName="$ENVIRONMENT_NAME" \
+              monthlyBudgetAmount="$MONTHLY_BUDGET_AMOUNT" \
+              budgetContactEmail="$BUDGET_CONTACT_EMAIL" \
+              logRetentionDays="$LOG_RETENTION_DAYS" \
+              budgetStartDate="$budget_start" \
+            --only-show-errors
+
+      - name: Preview subscription changes (what-if)
+        env:
+          BUDGET_CONTACT_EMAIL: ${{ secrets.BUDGET_CONTACT_EMAIL }}
+        run: |
+          set -euo pipefail
+          budget_start="$(date -u +%Y-%m-01)"
+          az deployment sub what-if \
+            --name "tracelight-whatif-${GITHUB_RUN_ID}" \
+            --location "$LOCATION" \
+            --template-file infra/main.bicep \
+            --parameters \
+              location="$LOCATION" \
+              resourceGroupName="$RESOURCE_GROUP_NAME" \
+              projectPrefix="$PROJECT_PREFIX" \
+              environmentName="$ENVIRONMENT_NAME" \
+              monthlyBudgetAmount="$MONTHLY_BUDGET_AMOUNT" \
+              budgetContactEmail="$BUDGET_CONTACT_EMAIL" \
+              logRetentionDays="$LOG_RETENTION_DAYS" \
+              budgetStartDate="$budget_start" \
+            --result-format ResourceIdOnly \
+            --only-show-errors
+
+  deploy-foundation:
+    name: Deploy foundation and budget
+    needs: validate-infrastructure
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: tracelight-dev
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Deploy resource group, budget and platform foundation
+        env:
+          BUDGET_CONTACT_EMAIL: ${{ secrets.BUDGET_CONTACT_EMAIL }}
+        run: |
+          set -euo pipefail
+          budget_start="$(date -u +%Y-%m-01)"
+          az deployment sub create \
+            --name "tracelight-foundation-${ENVIRONMENT_NAME}" \
+            --location "$LOCATION" \
+            --template-file infra/main.bicep \
+            --parameters \
+              location="$LOCATION" \
+              resourceGroupName="$RESOURCE_GROUP_NAME" \
+              projectPrefix="$PROJECT_PREFIX" \
+              environmentName="$ENVIRONMENT_NAME" \
+              monthlyBudgetAmount="$MONTHLY_BUDGET_AMOUNT" \
+              budgetContactEmail="$BUDGET_CONTACT_EMAIL" \
+              logRetentionDays="$LOG_RETENTION_DAYS" \
+              budgetStartDate="$budget_start" \
+            --only-show-errors
+
+      - name: Record deployed foundation
+        run: |
+          az resource list \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --query "[].{name:name,type:type,location:location}" \
+            --output table
+
+  build-image:
+    name: Build immutable image in ACR
+    needs: deploy-foundation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: tracelight-dev
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build image in Azure Container Registry
+        run: |
+          set -euo pipefail
+          registry_name="$(az acr list \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --query "[0].name" \
+            --output tsv)"
+          test -n "$registry_name"
+          az acr build \
+            --registry "$registry_name" \
+            --image "${IMAGE_REPOSITORY}:${IMAGE_TAG}" \
+            --file Dockerfile \
+            .
+          az acr repository show \
+            --name "$registry_name" \
+            --image "${IMAGE_REPOSITORY}:${IMAGE_TAG}" \
+            --query "{digest:digest,name:name,tag:tag}" \
+            --output table
+
+  deploy-and-verify:
+    name: Deploy image, smoke test and retain rollback
+    needs: build-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: tracelight-dev
+      url: ${{ steps.deploy.outputs.app_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Capture current healthy revision
+        id: previous
+        run: |
+          set -euo pipefail
+          app_name="ca-${PROJECT_PREFIX}-${ENVIRONMENT_NAME}"
+          previous_revision=""
+          if az containerapp show --name "$app_name" --resource-group "$RESOURCE_GROUP_NAME" >/dev/null 2>&1; then
+            previous_revision="$(az containerapp revision list \
+              --name "$app_name" \
+              --resource-group "$RESOURCE_GROUP_NAME" \
+              --query "[?properties.active && properties.healthState=='Healthy'] | [0].name" \
+              --output tsv)"
+          fi
+          echo "revision=$previous_revision" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy immutable Container App revision
+        id: deploy
+        run: |
+          set -euo pipefail
+          registry_name="$(az acr list --resource-group "$RESOURCE_GROUP_NAME" --query "[0].name" -o tsv)"
+          environment_name="$(az containerapp env list --resource-group "$RESOURCE_GROUP_NAME" --query "[0].name" -o tsv)"
+          identity_name="$(az identity list --resource-group "$RESOURCE_GROUP_NAME" --query "[0].name" -o tsv)"
+          test -n "$registry_name"
+          test -n "$environment_name"
+          test -n "$identity_name"
+
+          deployment_name="tracelight-app-${GITHUB_RUN_ID}"
+          az deployment group create \
+            --name "$deployment_name" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --template-file infra/app.bicep \
+            --parameters \
+              location="$LOCATION" \
+              projectPrefix="$PROJECT_PREFIX" \
+              environmentName="$ENVIRONMENT_NAME" \
+              registryName="$registry_name" \
+              containerAppsEnvironmentName="$environment_name" \
+              runtimeIdentityName="$identity_name" \
+              imageRepository="$IMAGE_REPOSITORY" \
+              imageTag="$IMAGE_TAG" \
+            --only-show-errors
+
+          fqdn="$(az deployment group show \
+            --name "$deployment_name" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --query properties.outputs.fqdn.value \
+            --output tsv)"
+          test -n "$fqdn"
+          echo "fqdn=$fqdn" >> "$GITHUB_OUTPUT"
+          echo "app_url=https://$fqdn" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test deployed health endpoint
+        env:
+          APP_FQDN: ${{ steps.deploy.outputs.fqdn }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          health_url="https://${APP_FQDN}/health"
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent --show-error \
+                --connect-timeout 10 \
+                --max-time 30 \
+                "$health_url" | tee evidence/health-response.json; then
+              exit 0
+            fi
+            echo "Health check attempt $attempt failed; retrying in 15 seconds."
+            sleep 15
+          done
+          exit 1
+
+      - name: Publish smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployment-evidence-${{ github.run_id }}
+          path: evidence/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Restore traffic to previous healthy revision
+        if: failure()
+        env:
+          PREVIOUS_REVISION: ${{ steps.previous.outputs.revision }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PREVIOUS_REVISION" ]; then
+            echo "No previous healthy revision was available for automatic rollback." >&2
+            exit 0
+          fi
+          app_name="ca-${PROJECT_PREFIX}-${ENVIRONMENT_NAME}"
+          az containerapp revision activate \
+            --name "$app_name" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --revision "$PREVIOUS_REVISION"
+          az containerapp ingress traffic set \
+            --name "$app_name" \
+            --resource-group "$RESOURCE_GROUP_NAME" \
+            --revision-weight "$PREVIOUS_REVISION=100"

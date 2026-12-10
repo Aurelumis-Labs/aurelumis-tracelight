@@ -1,9 +1,9 @@
-# ADR 0002: Deploy StackLoom on Azure Container Apps
+# ADR 0002: Deploy Tracelight on Azure Container Apps
 
 - **Status:** Proposed for Milestone 2
 - **Date:** 2026-11-12
 - **Jira:** JIRA-0002
-- **Decision owners:** StackLoom Labs
+- **Decision owners:** Aurelumis Labs
 - **Supersedes:** None
 - **Related:** ADR 0001 — Establish a reproducible investigation baseline
 
@@ -31,7 +31,7 @@ Deploy two Python container applications into one Azure Container Apps environme
 1. **Investigation service** — exposes the browser experience and investigation API through external HTTPS ingress.
 2. **Sample service** — provides controlled healthy and failing endpoints through internal ingress and generates real telemetry for investigation.
 
-Store versioned images in Azure Container Registry. Provision Azure resources with modular Bicep. Azure DevOps will authenticate to Azure using workload identity federation, build and push commit-tagged images, run a Bicep what-if, deploy the infrastructure, update the Container Apps revisions, and execute health and smoke tests.
+Store versioned images in Azure Container Registry. Provision Azure resources with modular Bicep. GitHub Actions will authenticate to Azure using OIDC workload identity federation, build and push commit-tagged images, run a Bicep what-if, deploy the infrastructure, update the Container Apps revisions, and execute health and smoke tests.
 
 Use a user-assigned managed identity with `AcrPull` for container image retrieval. Grant the pipeline identity only the resource-group deployment and registry push permissions it needs. Do not use registry admin credentials, client secrets, or passwords in source control or pipeline YAML.
 
@@ -62,7 +62,7 @@ flowchart TB
     Investigator -->|Logs metrics traces| Monitor
     Sample -->|Logs metrics traces| Monitor
 
-    GitHub[GitHub repository] --> Pipeline[Azure DevOps pipeline]
+    GitHub[GitHub repository] --> Pipeline[GitHub Actions workflow]
     Pipeline -->|Workload identity federation| Azure
     Pipeline -->|Immutable images| ACR
 ```
@@ -73,7 +73,7 @@ flowchart TB
 sequenceDiagram
     actor Engineer
     participant GitHub
-    participant Pipeline as Azure DevOps
+    participant Pipeline as GitHub Actions
     participant Azure as Azure Resource Manager
     participant ACR
     participant Apps as Container Apps
@@ -134,9 +134,9 @@ Do not store subscription IDs, tenant IDs, connection strings, or generated reso
 
 - Trigger CI for pull requests and `main`; deploy only from approved `main` builds.
 - Build each container once and tag it with the full Git commit SHA. A build ID may be added as a secondary tag. Do not deploy `latest`.
-- Publish test and deployment evidence from Azure DevOps.
+- Publish test and deployment evidence as GitHub Actions artifacts.
 - Validate and lint Bicep before deployment, then run `what-if` for reviewable changes.
-- Use an Azure DevOps environment for deployment history and an approval gate before any environment beyond `dev`.
+- Use a GitHub Environment for deployment history and an approval gate before any environment beyond `dev`.
 - Verify `/health` and representative API scenarios after deployment.
 - Keep the previous healthy Container Apps revision until smoke tests succeed.
 - Roll back by shifting traffic to the previous healthy revision; investigate before retrying.
@@ -144,8 +144,8 @@ Do not store subscription IDs, tenant IDs, connection strings, or generated reso
 
 ## Identity and security
 
-- Use an Azure Resource Manager service connection backed by workload identity federation.
-- Scope the deployment identity to the StackLoom resource group wherever feasible.
+- Use a Microsoft Entra application with federated credentials for GitHub OIDC (`azure/login`); no client secrets.
+- Scope the deployment identity to the Tracelight resource group wherever feasible.
 - Grant `AcrPush` to the pipeline identity at the registry scope.
 - Grant `AcrPull` to the runtime managed identity at the registry scope.
 - Give the investigation service read-only monitoring access only when telemetry querying is implemented.

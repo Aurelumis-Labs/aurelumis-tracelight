@@ -1,12 +1,12 @@
 targetScope = 'resourceGroup'
 
 param location string = resourceGroup().location
-param projectPrefix string = 'stackloom'
+param projectPrefix string = 'tracelight'
 param environmentName string = 'dev'
 param registryName string
 param containerAppsEnvironmentName string
 param runtimeIdentityName string
-param imageRepository string = 'stackloom-incident-copilot'
+param imageRepository string = 'aurelumis-tracelight'
 @description('Immutable Git commit SHA used as the container tag.')
 param imageTag string
 param minReplicas int = 0
@@ -16,7 +16,7 @@ var containerAppName = 'ca-${projectPrefix}-${environmentName}'
 var commonTags = {
   project: projectPrefix
   environment: environmentName
-  owner: 'stackloom-labs'
+  owner: 'aurelumis-labs'
   costCenter: 'portfolio'
   managedBy: 'bicep'
   release: imageTag
@@ -71,7 +71,7 @@ resource app 'Microsoft.App/containerApps@2025-07-01' = {
       revisionSuffix: take(toLower(imageTag), 10)
       containers: [
         {
-          name: 'incident-copilot'
+          name: 'tracelight'
           image: '${registry.properties.loginServer}/${imageRepository}:${imageTag}'
           resources: {
             cpu: json('0.25')

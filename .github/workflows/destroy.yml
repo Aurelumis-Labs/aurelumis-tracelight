@@ -1,0 +1,79 @@
+name: Destroy dev
+
+# Manual, guarded teardown of the Tracelight dev environment.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type DELETE-TRACELIGHT-DEV to permanently remove the dev environment
+        required: true
+        type: string
+        default: NOT-CONFIRMED
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP_NAME: rg-tracelight-dev-cac
+  BUDGET_NAME: tracelight-dev-monthly
+
+jobs:
+  destroy-dev:
+    name: Delete budget and resource group
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: tracelight-dev-destroy
+    steps:
+      - name: Verify confirmation phrase
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          if [ "$CONFIRMATION" != "DELETE-TRACELIGHT-DEV" ]; then
+            echo "Destructive teardown blocked: confirmation phrase did not match." >&2
+            exit 1
+          fi
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify expected subscription
+        env:
+          EXPECTED_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          actual_subscription="$(az account show --query id -o tsv)"
+          if [ "$actual_subscription" != "$EXPECTED_SUBSCRIPTION_ID" ]; then
+            echo "Destructive teardown blocked: unexpected Azure subscription." >&2
+            exit 1
+          fi
+
+      - name: Delete subscription budget and dev resource group
+        run: |
+          set -euo pipefail
+          subscription_id="$(az account show --query id -o tsv)"
+          budget_url="https://management.azure.com/subscriptions/${subscription_id}/providers/Microsoft.Consumption/budgets/${BUDGET_NAME}?api-version=2023-11-01"
+
+          if az rest --method get --url "$budget_url" >/dev/null 2>&1; then
+            az rest --method delete --url "$budget_url"
+          fi
+
+          if az group exists --name "$RESOURCE_GROUP_NAME" | grep -q true; then
+            az group delete --name "$RESOURCE_GROUP_NAME" --yes
+          fi
+
+          if az group exists --name "$RESOURCE_GROUP_NAME" | grep -q true; then
+            echo "Resource group still exists after delete returned." >&2
+            exit 1
+          fi
+          echo "Tracelight dev resource group deletion completed."

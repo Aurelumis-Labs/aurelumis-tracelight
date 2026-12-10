@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from typing import Literal
 
 ROOT = Path(__file__).resolve().parent
-app = FastAPI(title="StackLoom Incident Copilot", version="0.1.0")
+app = FastAPI(title="Aurelumis Tracelight", version="0.1.0")
 Scenario = Literal["healthy", "bad-config", "dependency-down", "release-regression", "unknown"]
 
 CASES = {
@@ -32,7 +32,7 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "service": "stackloom-incident-copilot", "mode": "synthetic-rule-based"}
+    return {"status": "healthy", "service": "aurelumis-tracelight", "mode": "synthetic-rule-based"}
 
 @app.get("/api/scenarios")
 def scenarios():

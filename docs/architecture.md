@@ -10,7 +10,7 @@ Browser -> authenticated investigation API on Container Apps.
 Investigation API -> model endpoint and read-only MCP tools.
 MCP tools -> deployment history, Azure Monitor and runbook storage.
 A separate sample workload generates real failures and telemetry.
-GitHub -> Azure DevOps CI -> container registry -> Container Apps through Bicep.
+GitHub -> GitHub Actions CI/CD -> container registry -> Container Apps through Bicep.
 
 ## Acceptance gates
 1. Local: scenario tests pass, unknown failures are not overclaimed.
